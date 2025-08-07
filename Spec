@@ -1,0 +1,184 @@
+Below is an updated, end-to-end spec you can drop straight into Cursor (or any IDE) to drive your next iteration. It covers data models, back-end APIs, risk-compute modules, and each Streamlit page + component:
+
+---
+
+## 1. Data & Ingestion
+
+### 1.1 Data Sources
+
+* **Market prices & volumes**
+
+  * Real-time & history via your FastAPI connector (e.g. CCXT / Alpaca / IEX)
+* **Reference data**
+
+  * Ticker → name, sector, market cap, themes/proxies
+  * Corporate actions (splits, dividends)
+* **Liquidity feeds**
+
+  * YahooFinance (bid/ask spreads, daily ADV) via Pandas‐datareader or yfinance
+
+### 1.2 Data Models
+
+```python
+class PriceSnapshot(BaseModel):
+    ticker: str
+    datetime: datetime
+    open: float; high: float; low: float; close: float
+    volume: int
+
+class LiquidityMetrics(BaseModel):
+    ticker: str
+    avg_daily_volume: float
+    bid_ask_spread: float
+    current_spread: float
+    volume_score: float
+
+class Position(BaseModel):
+    ticker: str
+    weight: float
+    market_value: float
+    shares: int
+```
+
+---
+
+## 2. Back-End APIs (FastAPI)
+
+* **/positions** → `List[Position]`
+* **/prices/{ticker}?start=\&end=** → `List[PriceSnapshot]`
+* **/liquidity/{ticker}** → `LiquidityMetrics`
+* **/risk/realized** → realized metrics table
+* **/risk/forecast** → forecast vol, VaR, CVaR
+* **/risk/factors** → factor betas (rolling window)
+* **/risk/stress** → scenario impacts
+* **/risk/concentration** → sector & position concentration stats
+* **/risk/vol\_sizing** → target MV & share deltas
+
+---
+
+## 3. Risk Compute Modules
+
+1. **Realized Risk**
+
+   * EWMA (5, 20d), rolling volatility, Sharpe, Sortino, drawdowns, beta to benchmarks
+2. **Forecast Risk**
+
+   * GARCH(1,1), EGARCH models → 1d vol forecasts
+   * GARCH-filtered historical simulation VaR(95%) & CVaR
+3. **Factor Exposures**
+
+   * OLS rolling regressions vs custom factor library + PCA orthogonalization
+4. **Stress Testing**
+
+   * Pre-defined historical shocks (`’08_crash`, `COVID`, `Inflation_2022`, `Tariffs_2025`, etc.)
+   * User-defined percent shocks per factor
+5. **Concentration Risk**
+
+   * Position Herfindahl, top-n concentration, sector & market-cap buckets
+6. **Liquidity Risk**
+
+   * Liquidity index (10-point scale) from ADV & bid/ask spreads
+   * Estimated liquidation time (MV / ADV)
+7. **Volatility-Based Sizing**
+
+   * Inverse-vol or risk-parity:
+
+     ```python
+     adj_weight_i = (1/σ_i) / ∑_j (1/σ_j)
+     target_mv_i = adj_weight_i * total_portfolio_value
+     shares_delta_i = (target_mv_i - current_mv_i) / last_price_i
+     ```
+8. **Themes & Proxies**
+
+   * Auto-select proxy tickers when data is missing (e.g. sector ETF fallback)
+
+---
+
+## 4. Streamlit Dashboard Pages
+
+### 4.1 Portfolio Summary
+
+* **KPI cards**: total AUM, #positions, largest weight, top-3 concentration
+* **Gauge**: overall risk score (0–100)
+
+### 4.2 Realized Risk
+
+* **Table**: ann. return, vol, Sharpe, Sortino, max drawdown, VaR, CVaR, beta, tracking error
+* **Rolling chart**: select metric & tickers
+
+### 4.3 Forecast Risk
+
+* **Table**: EWMA(5/20), GARCH vol, VaR(\$/%), CVaR(\$/%)
+* **Rolling vol chart**: select model & tickers
+* **Risk contribution**: bar + donut charts
+
+### 4.4 Factor Exposure
+
+* **Heatmap**: latest betas (tickers × factors)
+* **Table**: numeric exposures
+* **Rolling exposures**: time-series chart
+
+### 4.5 Stress Testing
+
+* **Bar chart**: portfolio impact per scenario
+* **Drill-down**: on-click show per-factor impacts + a table of shocks
+
+### 4.6 Concentration Risk
+
+* **Tabs**:
+
+  * **Position Concentration**: Herfindahl, top-n, bar chart of top weights + detail table
+  * **Sector Concentration**: pie + breakdown table
+  * **Market-Cap Concentration**: same pattern
+* **Alerts**: if any concentration > threshold
+
+### 4.7 Liquidity Risk
+
+* **Tabs**:
+
+  * **Overview**: liquidity score, est. liquidation days, pie of high/med/low
+  * **Bid/Ask**: table of current spread vs ADV spread
+  * **Volume Analysis**: volume buckets + detail table
+* **Alerts**: low-liquidity positions
+
+### 4.8 Volatility-Based Sizing
+
+* **Dropdown**: select vol forecast model
+* **Table**:
+
+  ```
+  [Ticker] [Forecast σ] [%Current Wgt] [%Adj Wgt] [Curr MV] [Target MV] [ΔMV] [Last Price] [ΔShares]
+  ```
+* **Donut**: volatility‐adjusted weights
+
+### 4.9 Reconstructed Prices
+
+* Show factor-model vs actual price overlays
+
+### 4.10 Themes & Proxies
+
+* Table mapping missing names → fallback tickers
+* Ability to edit or add custom proxies
+
+---
+
+## 5. Alerts & Reports
+
+* **Slack / e-mail**: push when
+
+  * Overall risk score crosses thresholds
+  * Any single beta > |1.5| or VaR breach
+  * Model-drift detected (forecast hit‐rate < 95%)
+* **Generate PDF**: daily summary of all pages
+
+---
+
+### Next Steps in Cursor
+
+1. **Scaffold your FastAPI** endpoints per section 2
+2. **Implement each compute module** in a `risk/` package
+3. **Wire up Streamlit pages** using the API; follow the page layouts above
+4. **Write unit tests** for each risk metric
+5. **Containerize + CI/CD** to automate deployments
+
+This spec should slot nicely into Cursor’s “New File → Spec” template. Let me know if you need any deeper breakdown on a particular pillar!
